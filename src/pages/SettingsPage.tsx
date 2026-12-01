@@ -666,20 +666,6 @@ export function SettingsPage({ initialTab }: { initialTab?: string }): React.Rea
                         max={24}
                       />
                     </div>
-
-                    <Separator />
-
-                    {/* Virtual Avatar */}
-                    <div className="flex items-center justify-between">
-                      <div className="space-y-1">
-                        <label className="text-sm font-medium">{t('settings.appearance.enableVirtualAvatar')}</label>
-                        <p className="text-xs text-muted-foreground">{t('settings.appearance.enableVirtualAvatarDesc')}</p>
-                      </div>
-                      <Switch
-                        checked={settings?.enableVirtualAvatar !== false}
-                        onCheckedChange={(checked) => handleSettingChange('enableVirtualAvatar', checked)}
-                      />
-                    </div>
                   </CardContent>
                 </Card>
               </div>

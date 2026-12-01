@@ -14,6 +14,7 @@ import { MediaAssetsPage } from '@/pages/MediaAssetsPage'
 import { WhiteboardPage } from '@/pages/WhiteboardPage'
 import { LocalPortsPage } from '@/pages/LocalPortsPage'
 import { FileSyncPage } from '@/pages/FileSyncPage'
+import { PowerPage } from '@/pages/PowerPage'
 import { MemoryAnalyzerPage } from '@/pages/MemoryAnalyzerPage'
 import { EnvDetectorPage } from '@/pages/EnvDetectorPage'
 import { CommandPaletteModal } from '@/components/CommandPaletteModal'
@@ -26,6 +27,7 @@ const NAV_TITLE_MAP: Record<NavItem, string> = {
   navigation: '网站导航',
   localports: '本地端口',
   filesync: '文件同步',
+  power: '电源与唤醒',
   memory: '内存分析',
   envdetector: '环境探测',
   toolbox: '工具箱',
@@ -207,6 +209,8 @@ export function MainLayoutContents(): React.ReactElement {
         return <LocalPortsPage />
       case 'filesync':
         return <FileSyncPage />
+      case 'power':
+        return <PowerPage />
       case 'memory':
         return <MemoryAnalyzerPage />
       case 'envdetector':
@@ -238,6 +242,7 @@ export function MainLayoutContents(): React.ReactElement {
     activeNav === 'navigation' ||
     activeNav === 'localports' ||
     activeNav === 'filesync' ||
+    activeNav === 'power' ||
     activeNav === 'memory' ||
     activeNav === 'envdetector' ||
     activeNav === 'toolbox' ||
@@ -258,9 +263,9 @@ export function MainLayoutContents(): React.ReactElement {
         }}
       />
       <div className="flex flex-1 flex-col overflow-hidden">
-        {/* 顶部可拖动区域 */}
+        {/* 顶部隐形可拖动区域 */}
         <div
-          className="drag-region h-12 shrink-0 border-b bg-background"
+          className="drag-region h-6 shrink-0 bg-background"
           data-tauri-drag-region
           onMouseDown={() => {
             void getCurrentWindow().startDragging().catch(() => {})
@@ -268,13 +273,13 @@ export function MainLayoutContents(): React.ReactElement {
         />
         {isFullHeightPage ? (
           // 导航页面/工具箱：完全填满，自己管理滚动
-          <main className="flex-1 overflow-hidden p-6">
+          <main className="flex-1 overflow-hidden px-6 pb-6 pt-1">
             {renderPage()}
           </main>
         ) : (
           // 其他页面：保持原有滚动行为
           <main className="flex-1 overflow-auto">
-            <div className="p-6">{renderPage()}</div>
+            <div className="px-6 pb-6 pt-1">{renderPage()}</div>
           </main>
         )}
       </div>

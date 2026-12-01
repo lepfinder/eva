@@ -711,10 +711,11 @@ fn upload_one_bytes(
     height: Option<i64>,
 ) -> Result<(String, String, Option<i64>, Option<i64>), String> {
     let (url, _key) = cdn::upload_bytes(user_data_dir, data, filename)?;
-    cdn::ingest_after_upload(
+    cdn::ingest_after_upload_with_bytes(
         user_data_dir,
         &url,
         None,
+        Some(data),
         filename,
         Some(data.len() as i64),
         width,

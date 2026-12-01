@@ -44,6 +44,18 @@ pub struct MediaAsset {
     /// AI / VLM image caption (Chinese or other). Optional.
     #[serde(default)]
     pub caption: Option<String>,
+    /// 相对 LibraryRoot 的路径（用于目录树浏览与迁移）
+    #[serde(default)]
+    pub rel_path: Option<String>,
+    /// 收纳整理前的原始路径
+    #[serde(default)]
+    pub origin_path: Option<String>,
+    /// 本地缩略图绝对路径（userData/media-thumbs/）
+    #[serde(default)]
+    pub thumb_path: Option<String>,
+    /// AI 分类摘要/说明
+    #[serde(default)]
+    pub summary: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     #[serde(default)]
@@ -58,7 +70,7 @@ pub struct MediaTag {
     pub kind: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IngestRequest {
     pub cdn_url: Option<String>,
@@ -79,6 +91,14 @@ pub struct IngestRequest {
     pub cdn_provider: Option<String>,
     pub favorite: Option<bool>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub rel_path: Option<String>,
+    #[serde(default)]
+    pub origin_path: Option<String>,
+    #[serde(default)]
+    pub thumb_path: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
     /// Preserve original upload time (ms since epoch) when importing.
     pub created_at: Option<i64>,
     /// 通用标签名
@@ -97,6 +117,18 @@ pub struct UpdateAssetRequest {
     pub prompt: Option<String>,
     pub notes: Option<String>,
     pub caption: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub cdn_url: Option<String>,
+    #[serde(default)]
+    pub cdn_provider: Option<String>,
+    #[serde(default)]
+    pub local_path: Option<String>,
+    #[serde(default)]
+    pub rel_path: Option<String>,
+    #[serde(default)]
+    pub thumb_path: Option<String>,
     pub favorite: Option<bool>,
     pub media_kind: Option<String>,
     #[serde(default)]
@@ -187,35 +219,55 @@ fn db_path(user_data: &Path) -> PathBuf {
     user_data.join(DB_FILENAME)
 }
 
-fn infer_media_kind(mime: &str, filename: &str) -> String {
+pub fn infer_media_kind(mime: &str, filename: &str) -> String {
     let m = mime.to_lowercase();
     let f = filename.to_lowercase();
+    let ext = Path::new(&f)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
     if m.starts_with("image/")
-        || f.ends_with(".png")
-        || f.ends_with(".jpg")
-        || f.ends_with(".jpeg")
-        || f.ends_with(".gif")
-        || f.ends_with(".webp")
-        || f.ends_with(".svg")
+        || matches!(
+            ext,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "heic" | "heif" | "avif" | "ico" | "tif" | "tiff"
+        )
     {
         return "image".into();
     }
     if m.starts_with("video/")
-        || f.ends_with(".mp4")
-        || f.ends_with(".mov")
-        || f.ends_with(".webm")
-        || f.ends_with(".mkv")
+        || matches!(ext, "mp4" | "mov" | "webm" | "mkv" | "m4v" | "avi" | "flv" | "wmv")
     {
         return "video".into();
     }
     if m.starts_with("audio/")
-        || f.ends_with(".mp3")
-        || f.ends_with(".wav")
-        || f.ends_with(".m4a")
-        || f.ends_with(".aac")
-        || f.ends_with(".flac")
+        || matches!(ext, "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "wma")
     {
         return "audio".into();
+    }
+    if m == "application/pdf"
+        || m.starts_with("text/markdown")
+        || matches!(
+            ext,
+            "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" | "rtf"
+                | "csv" | "pages" | "numbers" | "key" | "epub" | "wps" | "odt" | "ods" | "odp"
+        )
+    {
+        return "document".into();
+    }
+    if matches!(
+        ext,
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "dmg" | "pkg" | "apk" | "iso"
+    ) {
+        return "archive".into();
+    }
+    if matches!(
+        ext,
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "java" | "kt"
+            | "swift" | "c" | "cpp" | "h" | "hpp" | "cs" | "rb" | "php" | "sh" | "zsh" | "bash"
+            | "json" | "yaml" | "yml" | "toml" | "xml" | "html" | "htm" | "css" | "scss" | "sql"
+            | "excalidraw"
+    ) {
+        return "code".into();
     }
     "other".into()
 }
@@ -308,6 +360,25 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
     ensure_column(conn, "assets", "source_ref", "TEXT")?;
     ensure_column(conn, "assets", "cdn_provider", "TEXT")?;
     ensure_column(conn, "assets", "caption", "TEXT")?;
+    ensure_column(conn, "assets", "rel_path", "TEXT")?;
+    ensure_column(conn, "assets", "origin_path", "TEXT")?;
+    ensure_column(conn, "assets", "thumb_path", "TEXT")?;
+    ensure_column(conn, "assets", "summary", "TEXT")?;
+    conn.execute_batch(
+        "
+        CREATE INDEX IF NOT EXISTS idx_assets_rel_path ON assets(rel_path);
+        CREATE TABLE IF NOT EXISTS ingest_batches (
+            id          TEXT PRIMARY KEY,
+            source_dir  TEXT NOT NULL,
+            mode        TEXT NOT NULL,
+            item_count  INTEGER NOT NULL,
+            items_json  TEXT NOT NULL,
+            undone      INTEGER NOT NULL DEFAULT 0,
+            created_at  INTEGER NOT NULL
+        );
+        ",
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -392,6 +463,40 @@ pub fn ensure_tag(conn: &Connection, name: &str, kind: &str) -> Result<String, S
     Ok(id)
 }
 
+/// 统一刷新 FTS 索引，保留 notes + caption + summary + tags，避免更新后丢失全文搜索。
+pub fn refresh_fts(conn: &Connection, asset_id: &str) {
+    let row: Result<(String, String, String, String, String), _> = conn.query_row(
+        "SELECT filename, COALESCE(prompt,''), COALESCE(notes,''), COALESCE(caption,''), COALESCE(summary,'') FROM assets WHERE id = ?1",
+        params![asset_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    );
+    let (filename, prompt, notes, cap, summary) = match row {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    let tag_names: String = load_tags(conn, asset_id)
+        .into_iter()
+        .map(|t| t.name)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut extra = Vec::new();
+    if !notes.trim().is_empty() {
+        extra.push(notes);
+    }
+    if !cap.trim().is_empty() {
+        extra.push(cap);
+    }
+    if !summary.trim().is_empty() {
+        extra.push(summary);
+    }
+    let fts_notes = extra.join("\n");
+    let _ = conn.execute("DELETE FROM assets_fts WHERE id = ?1", params![asset_id]);
+    let _ = conn.execute(
+        "INSERT INTO assets_fts (id, filename, prompt, notes, tags) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![asset_id, filename, prompt, fts_notes, tag_names],
+    );
+}
+
 fn set_asset_tags(
     conn: &Connection,
     asset_id: &str,
@@ -413,7 +518,6 @@ fn set_asset_tags(
         all_names.push((t.clone(), "general".into()));
     }
 
-    let mut fts_tags: Vec<String> = Vec::new();
     for (name, kind) in all_names {
         match ensure_tag(conn, &name, &kind) {
             Ok(tag_id) => {
@@ -421,25 +525,12 @@ fn set_asset_tags(
                     "INSERT OR IGNORE INTO asset_tags (asset_id, tag_id) VALUES (?1, ?2)",
                     params![asset_id, tag_id],
                 );
-                fts_tags.push(name);
             }
             Err(_) => continue,
         }
     }
 
-    // refresh FTS tags field
-    let (filename, prompt, notes): (String, String, String) = conn
-        .query_row(
-            "SELECT filename, COALESCE(prompt,''), COALESCE(notes,'') FROM assets WHERE id = ?1",
-            params![asset_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap_or_default();
-    let _ = conn.execute("DELETE FROM assets_fts WHERE id = ?1", params![asset_id]);
-    let _ = conn.execute(
-        "INSERT INTO assets_fts (id, filename, prompt, notes, tags) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![asset_id, filename, prompt, notes, fts_tags.join(" ")],
-    );
+    refresh_fts(conn, asset_id);
     Ok(())
 }
 
@@ -486,6 +577,10 @@ fn row_to_asset(conn: &Connection, r: &rusqlite::Row<'_>) -> Result<MediaAsset, 
         favorite: favorite_i != 0,
         notes: r.get(16)?,
         caption: r.get(19)?,
+        rel_path: r.get(20)?,
+        origin_path: r.get(21)?,
+        thumb_path: r.get(22)?,
+        summary: r.get(23)?,
         created_at: r.get(17)?,
         updated_at: r.get(18)?,
         tags: load_tags(conn, &id),
@@ -494,7 +589,7 @@ fn row_to_asset(conn: &Connection, r: &rusqlite::Row<'_>) -> Result<MediaAsset, 
 
 const ASSET_SELECT: &str = "SELECT id, filename, mime_type, media_kind, local_path, cdn_url,
     content_hash, width, height, duration_ms, file_size, prompt, source, source_ref, cdn_provider,
-    favorite, notes, created_at, updated_at, caption FROM assets";
+    favorite, notes, created_at, updated_at, caption, rel_path, origin_path, thumb_path, summary FROM assets";
 
 pub fn get_asset(user_data: &Path, id: &str) -> Result<Option<MediaAsset>, String> {
     let conn = open_db(user_data)?;
@@ -518,6 +613,20 @@ pub fn list_assets(
     favorite_only: bool,
     tag: Option<&str>,
 ) -> Result<AssetListResult, String> {
+    list_assets_ex(user_data, limit, offset, q, media_kind, favorite_only, tag, None, None)
+}
+
+pub fn list_assets_ex(
+    user_data: &Path,
+    limit: i64,
+    offset: i64,
+    q: Option<&str>,
+    media_kind: Option<&str>,
+    favorite_only: bool,
+    tag: Option<&str>,
+    folder_prefix: Option<&str>,
+    cloud_filter: Option<&str>,
+) -> Result<AssetListResult, String> {
     let conn = open_db(user_data)?;
     init_schema(&conn)?;
 
@@ -526,6 +635,13 @@ pub fn list_assets(
 
     if favorite_only {
         where_parts.push("a.favorite = 1".into());
+    }
+    if let Some(cf) = cloud_filter {
+        match cf.trim() {
+            "cloud" => where_parts.push("a.cdn_url IS NOT NULL AND TRIM(a.cdn_url) != ''".into()),
+            "local" => where_parts.push("(a.cdn_url IS NULL OR TRIM(a.cdn_url) = '')".into()),
+            _ => {}
+        }
     }
     if let Some(kind) = media_kind {
         if !kind.is_empty() && kind != "all" {
@@ -542,20 +658,43 @@ pub fn list_assets(
             bind_vals.push(Box::new(t.to_string()));
         }
     }
+    if let Some(fp) = folder_prefix {
+        let trimmed = fp.trim().trim_matches('/');
+        if !trimmed.is_empty() {
+            where_parts.push(format!(
+                "(a.rel_path = ?{} OR a.rel_path LIKE ?{})",
+                bind_vals.len() + 1,
+                bind_vals.len() + 2
+            ));
+            bind_vals.push(Box::new(trimmed.to_string()));
+            bind_vals.push(Box::new(format!("{}/%", trimmed)));
+        }
+    }
 
     let query = q.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let use_fts = query.as_ref().map(|s| !s.is_empty()).unwrap_or(false);
 
     let (from_sql, extra_where) = if use_fts {
         let qstr = query.unwrap();
-        // Escape FTS special chars lightly: wrap as phrase if spaces
+        // 同时支持 FTS5 和中文子串 LIKE，避免默认 unicode61 分词器漏掉任意中文短语
         let fts_q = if qstr.contains(' ') {
             format!("\"{}\"", qstr.replace('"', ""))
         } else {
             format!("{}*", qstr.replace('"', ""))
         };
-        where_parts.push(format!("a.id IN (SELECT id FROM assets_fts WHERE assets_fts MATCH ?{})", bind_vals.len() + 1));
+        let like_q = format!("%{}%", qstr);
+        let p_fts = bind_vals.len() + 1;
+        let p_like = bind_vals.len() + 2;
+        where_parts.push(format!(
+            "(a.id IN (SELECT id FROM assets_fts WHERE assets_fts MATCH ?{p_fts}) \
+              OR a.filename LIKE ?{p_like} \
+              OR COALESCE(a.caption,'') LIKE ?{p_like} \
+              OR COALESCE(a.summary,'') LIKE ?{p_like} \
+              OR COALESCE(a.notes,'') LIKE ?{p_like} \
+              OR COALESCE(a.rel_path,'') LIKE ?{p_like})"
+        ));
         bind_vals.push(Box::new(fts_q));
+        bind_vals.push(Box::new(like_q));
         ("assets a", where_parts)
     } else {
         ("assets a", where_parts)
@@ -576,7 +715,7 @@ pub fn list_assets(
     let list_sql = format!(
         "SELECT a.id, a.filename, a.mime_type, a.media_kind, a.local_path, a.cdn_url,
          a.content_hash, a.width, a.height, a.duration_ms, a.file_size, a.prompt, a.source, a.source_ref, a.cdn_provider,
-         a.favorite, a.notes, a.created_at, a.updated_at, a.caption
+         a.favorite, a.notes, a.created_at, a.updated_at, a.caption, a.rel_path, a.origin_path, a.thumb_path, a.summary
          FROM {}{} ORDER BY a.created_at DESC LIMIT ?{} OFFSET ?{}",
         from_sql,
         where_sql,
@@ -700,8 +839,12 @@ pub fn ingest_asset(user_data: &Path, req: IngestRequest) -> Result<IngestResult
                 favorite = COALESCE(?15, favorite),
                 notes = COALESCE(?16, notes),
                 created_at = CASE WHEN ?17 > 0 THEN ?17 ELSE created_at END,
-                updated_at = ?18
-             WHERE id = ?19",
+                updated_at = ?18,
+                rel_path = COALESCE(?19, rel_path),
+                origin_path = COALESCE(?20, origin_path),
+                thumb_path = COALESCE(?21, thumb_path),
+                summary = COALESCE(?22, summary)
+             WHERE id = ?23",
             params![
                 filename,
                 mime,
@@ -721,6 +864,10 @@ pub fn ingest_asset(user_data: &Path, req: IngestRequest) -> Result<IngestResult
                 req.notes,
                 req.created_at.unwrap_or(0),
                 ts,
+                req.rel_path,
+                req.origin_path,
+                req.thumb_path,
+                req.summary,
                 eid,
             ],
         )
@@ -732,8 +879,8 @@ pub fn ingest_asset(user_data: &Path, req: IngestRequest) -> Result<IngestResult
             "INSERT INTO assets (
                 id, filename, mime_type, media_kind, local_path, cdn_url, content_hash,
                 width, height, duration_ms, file_size, prompt, source, source_ref, cdn_provider,
-                favorite, notes, created_at, updated_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                favorite, notes, created_at, updated_at, rel_path, origin_path, thumb_path, summary
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
             params![
                 id,
                 filename,
@@ -754,6 +901,10 @@ pub fn ingest_asset(user_data: &Path, req: IngestRequest) -> Result<IngestResult
                 req.notes,
                 created_at,
                 ts,
+                req.rel_path,
+                req.origin_path,
+                req.thumb_path,
+                req.summary,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -775,12 +926,8 @@ pub fn ingest_asset(user_data: &Path, req: IngestRequest) -> Result<IngestResult
             }
         }
         set_asset_tags(&conn, &id, &general, &purpose, &style)?;
-    } else if created {
-        // seed FTS row
-        let _ = conn.execute(
-            "INSERT INTO assets_fts (id, filename, prompt, notes, tags) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, filename, req.prompt.clone().unwrap_or_default(), req.notes.clone().unwrap_or_default(), ""],
-        );
+    } else {
+        refresh_fts(&conn, &id);
     }
 
     let asset = get_asset(user_data, &id)?.ok_or_else(|| "asset missing after ingest".to_string())?;
@@ -817,8 +964,14 @@ pub fn update_asset(
             caption = COALESCE(?4, caption),
             favorite = COALESCE(?5, favorite),
             media_kind = COALESCE(?6, media_kind),
-            updated_at = ?7
-         WHERE id = ?8",
+            summary = COALESCE(?7, summary),
+            cdn_url = COALESCE(?8, cdn_url),
+            cdn_provider = COALESCE(?9, cdn_provider),
+            local_path = COALESCE(?10, local_path),
+            rel_path = COALESCE(?11, rel_path),
+            thumb_path = COALESCE(?12, thumb_path),
+            updated_at = ?13
+         WHERE id = ?14",
         params![
             req.filename,
             req.prompt,
@@ -826,6 +979,12 @@ pub fn update_asset(
             req.caption,
             req.favorite.map(|b| if b { 1 } else { 0 }),
             req.media_kind,
+            req.summary,
+            req.cdn_url,
+            req.cdn_provider,
+            req.local_path,
+            req.rel_path,
+            req.thumb_path,
             ts,
             id,
         ],
@@ -838,24 +997,7 @@ pub fn update_asset(
         let style = req.style_tags.unwrap_or_default();
         set_asset_tags(&conn, id, &general, &purpose, &style)?;
     } else {
-        // refresh FTS text fields
-        let (filename, prompt, notes): (String, String, String) = conn
-            .query_row(
-                "SELECT filename, COALESCE(prompt,''), COALESCE(notes,'') FROM assets WHERE id = ?1",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .unwrap_or_default();
-        let tag_names: String = load_tags(&conn, id)
-            .into_iter()
-            .map(|t| t.name)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let _ = conn.execute("DELETE FROM assets_fts WHERE id = ?1", params![id]);
-        let _ = conn.execute(
-            "INSERT INTO assets_fts (id, filename, prompt, notes, tags) VALUES (?1,?2,?3,?4,?5)",
-            params![id, filename, prompt, notes, tag_names],
-        );
+        refresh_fts(&conn, id);
     }
 
     get_asset(user_data, id)?.ok_or_else(|| "asset missing after update".into())
@@ -875,58 +1017,52 @@ pub fn set_asset_caption(user_data: &Path, id: &str, caption: &str) -> Result<Me
     if n == 0 {
         return Err("asset not found".into());
     }
-    let (filename, prompt, notes, cap): (String, String, String, String) = conn
-        .query_row(
-            "SELECT filename, COALESCE(prompt,''), COALESCE(notes,''), COALESCE(caption,'') FROM assets WHERE id = ?1",
-            params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .map_err(|e| e.to_string())?;
-    let tag_names: String = load_tags(&conn, id)
-        .into_iter()
-        .map(|t| t.name)
-        .collect::<Vec<_>>()
-        .join(" ");
-    let fts_notes = if notes.is_empty() {
-        cap.clone()
-    } else if cap.is_empty() {
-        notes.clone()
-    } else {
-        format!("{notes}\n{cap}")
-    };
-    let _ = conn.execute("DELETE FROM assets_fts WHERE id = ?1", params![id]);
-    let _ = conn.execute(
-        "INSERT INTO assets_fts (id, filename, prompt, notes, tags) VALUES (?1,?2,?3,?4,?5)",
-        params![id, filename, prompt, fts_notes, tag_names],
-    );
+    refresh_fts(&conn, id);
     get_asset(user_data, id)?.ok_or_else(|| "asset missing after caption update".into())
 }
 
-/// Delete an asset: cloud object first (if cdn_url), then DB row (+ FTS / tags) and optional local file.
+/// Delete an asset: optional cloud object first (if delete_cloud && cdn_url), then DB row (+ FTS / tags) and optional local file (prefer macOS Trash).
 /// If cloud delete fails, the local DB row is left untouched.
 pub fn delete_asset(user_data: &Path, id: &str) -> Result<DeleteAssetResult, String> {
+    delete_asset_ex(user_data, id, true)
+}
+
+pub fn delete_asset_ex(
+    user_data: &Path,
+    id: &str,
+    delete_cloud: bool,
+) -> Result<DeleteAssetResult, String> {
     let asset = get_asset(user_data, id)?.ok_or_else(|| format!("Asset not found: {}", id))?;
 
     let mut cloud_deleted = false;
-    if let Some(ref url) = asset.cdn_url {
-        let url = url.trim();
-        if !url.is_empty() {
-            crate::cdn::delete_public_url(user_data, url).map_err(|e| {
-                format!("云端删除失败，本地记录未删除: {}", e)
-            })?;
-            cloud_deleted = true;
+    if delete_cloud {
+        if let Some(ref url) = asset.cdn_url {
+            let url = url.trim();
+            if !url.is_empty() {
+                crate::cdn::delete_public_url(user_data, url).map_err(|e| {
+                    format!("云端删除失败，本地记录未删除: {}", e)
+                })?;
+                cloud_deleted = true;
+            }
         }
     }
 
     let mut local_file_deleted = false;
     if let Some(ref p) = asset.local_path {
         let path = Path::new(p);
-        if path.is_file() {
-            match fs::remove_file(path) {
-                Ok(()) => local_file_deleted = true,
-                Err(e) => log::warn!("[MediaAssets] remove local file {} failed: {}", p, e),
+        if path.exists() {
+            if crate::media_library::move_to_trash(path).is_ok() {
+                local_file_deleted = true;
+            } else if path.is_file() {
+                match fs::remove_file(path) {
+                    Ok(()) => local_file_deleted = true,
+                    Err(e) => log::warn!("[MediaAssets] remove local file {} failed: {}", p, e),
+                }
             }
         }
+    }
+    if let Some(ref tp) = asset.thumb_path {
+        let _ = fs::remove_file(tp);
     }
 
     let conn = open_db(user_data)?;
@@ -1128,6 +1264,7 @@ pub fn import_piclist_gallery(user_data: &Path) -> Result<ImportPiclistResult, S
             tags: vec![],
             purpose_tags: vec!["piclist".into()],
             style_tags: vec![],
+            ..Default::default()
         };
 
         match ingest_asset(user_data, req) {
@@ -1223,12 +1360,14 @@ pub fn media_assets_list(
     media_kind: Option<String>,
     favorite_only: Option<bool>,
     tag: Option<String>,
+    folder_prefix: Option<String>,
+    cloud_filter: Option<String>,
 ) -> Result<AssetListResult, String> {
     let user_data = {
         let g = state.lock().map_err(|e| e.to_string())?;
         g.user_data_dir.clone()
     };
-    list_assets(
+    list_assets_ex(
         &user_data,
         limit.unwrap_or(60),
         offset.unwrap_or(0),
@@ -1236,6 +1375,8 @@ pub fn media_assets_list(
         media_kind.as_deref(),
         favorite_only.unwrap_or(false),
         tag.as_deref(),
+        folder_prefix.as_deref(),
+        cloud_filter.as_deref(),
     )
 }
 
@@ -1293,12 +1434,13 @@ pub fn media_assets_list_tags(
 pub fn media_assets_delete(
     state: State<SharedMediaAssetsState>,
     id: String,
+    delete_cloud: Option<bool>,
 ) -> Result<DeleteAssetResult, String> {
     let user_data = {
         let g = state.lock().map_err(|e| e.to_string())?;
         g.user_data_dir.clone()
     };
-    delete_asset(&user_data, &id)
+    delete_asset_ex(&user_data, &id, delete_cloud.unwrap_or(true))
 }
 
 
@@ -1361,6 +1503,7 @@ mod tests {
                 tags: vec!["配图".into()],
                 purpose_tags: vec![],
                 style_tags: vec!["扁平".into()],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1389,6 +1532,7 @@ mod tests {
                 tags: vec![],
                 purpose_tags: vec![],
                 style_tags: vec![],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1432,6 +1576,7 @@ mod tests {
                 tags: vec![],
                 purpose_tags: vec![],
                 style_tags: vec![],
+                ..Default::default()
             },
         )
         .unwrap();

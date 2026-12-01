@@ -895,11 +895,12 @@ pub fn import_from_piclist(user_data: &Path) -> Result<CdnConfigView, String> {
     )
 }
 
-/// After successful upload, ingest into media-assets.
-pub fn ingest_after_upload(
+/// After successful upload, backup locally into LibraryRoot/图床上传/YYYYMM/ and ingest into media-assets.
+pub fn ingest_after_upload_with_bytes(
     user_data: &Path,
     cdn_url: &str,
     local_path: Option<&str>,
+    raw_bytes: Option<&[u8]>,
     filename: &str,
     file_size: Option<i64>,
     width: Option<i64>,
@@ -912,13 +913,30 @@ pub fn ingest_after_upload(
     } else {
         (None, None)
     };
+
+    // 外部图床上传同时在本地资源库留一份备份
+    let backup = if let Some(bytes) = raw_bytes {
+        crate::media_library::backup_uploaded_bytes_to_root(user_data, bytes, filename)
+    } else if let Some(p) = local_path {
+        std::fs::read(p)
+            .ok()
+            .and_then(|b| crate::media_library::backup_uploaded_bytes_to_root(user_data, &b, filename))
+    } else {
+        None
+    };
+
+    let (final_local, rel_path, content_hash, thumb_path) = match backup {
+        Some((lp, rp, h, tp)) => (Some(lp), Some(rp), Some(h), tp),
+        None => (local_path.map(|s| s.to_string()), None, None, None),
+    };
+
     let req = crate::media_assets::IngestRequest {
         cdn_url: Some(cdn_url.to_string()),
-        local_path: local_path.map(|s| s.to_string()),
+        local_path: final_local,
         filename: Some(filename.to_string()),
         mime_type: Some(guess_mime(filename).to_string()),
         media_kind: None,
-        content_hash: None,
+        content_hash,
         width,
         height,
         duration_ms: None,
@@ -926,9 +944,13 @@ pub fn ingest_after_upload(
         prompt: None,
         source: Some("eva-upload".into()),
         source_ref: None,
-        cdn_provider: None,
+        cdn_provider: Some("aliyun_oss".into()),
         favorite: Some(false),
         notes: None,
+        rel_path,
+        origin_path: local_path.map(|s| s.to_string()),
+        thumb_path,
+        summary: None,
         created_at: None,
         tags: vec![],
         purpose_tags: vec![],
@@ -936,11 +958,25 @@ pub fn ingest_after_upload(
     };
     match crate::media_assets::ingest_asset(user_data, req) {
         Ok(res) => {
-            log::info!("[CDN] ingested asset after upload: {}", filename);
+            log::info!("[CDN] ingested asset after upload (with local backup): {}", filename);
             crate::media_embed::enqueue_after_ingest(user_data, &res.asset.id);
         }
         Err(e) => log::warn!("[CDN] ingest after upload failed: {}", e),
     }
+}
+
+pub fn ingest_after_upload(
+    user_data: &Path,
+    cdn_url: &str,
+    local_path: Option<&str>,
+    filename: &str,
+    file_size: Option<i64>,
+    width: Option<i64>,
+    height: Option<i64>,
+) {
+    ingest_after_upload_with_bytes(
+        user_data, cdn_url, local_path, None, filename, file_size, width, height,
+    );
 }
 
 fn read_image_size(path: &Path) -> (Option<i64>, Option<i64>) {
@@ -1388,6 +1424,7 @@ JPEGDATA\r\n\
                 tags: vec![],
                 purpose_tags: vec![],
                 style_tags: vec![],
+                ..Default::default()
             },
         )
         .expect("ingest");

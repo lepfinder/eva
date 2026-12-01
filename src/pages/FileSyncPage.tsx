@@ -18,6 +18,7 @@ import {
   ChevronDown,
   ChevronUp,
   SlidersHorizontal,
+  FolderOpen,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -38,11 +39,20 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   mutagenService,
   MutagenSession,
   MutagenStatus,
   CreateSessionPayload,
+  SshHost,
 } from '@/services/mutagen'
+import { RemoteDirPicker } from '@/components/filesync/RemoteDirPicker'
 
 // 模块级缓存，实现切页 0 延迟秒开 (SWR 策略)
 let memorySessions: MutagenSession[] = []
@@ -77,6 +87,12 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`
 }
 
+const CUSTOM_HOST = '__custom__'
+
+function basename(p: string): string {
+  return p.replace(/\/+$/, '').split('/').pop() || ''
+}
+
 export function FileSyncPage(): React.ReactElement {
   // 使用模块缓存做首帧渲染，彻底消除切页闪烁和等待感
   const [sessions, setSessions] = useState<MutagenSession[]>(memorySessions)
@@ -100,6 +116,11 @@ export function FileSyncPage(): React.ReactElement {
   const [sshTesting, setSshTesting] = useState(false)
   const [sshTestResult, setSshTestResult] = useState<{ success: boolean; msg: string } | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [sshHosts, setSshHosts] = useState<SshHost[]>([])
+  const [hostChoice, setHostChoice] = useState<string>('')
+  const [customHost, setCustomHost] = useState('')
+  const [betaPath, setBetaPath] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   // 加载数据
   const fetchData = useCallback(async (silent = false) => {
@@ -130,6 +151,48 @@ export function FileSyncPage(): React.ReactElement {
     }, 3000)
     return () => clearInterval(timer)
   }, [fetchData])
+
+  // 主机候选：~/.ssh/config 别名 + 已有会话中用过的 user@host
+  const hostOptions = useMemo(() => {
+    const opts: { value: string; label: string }[] = sshHosts.map((h) => ({
+      value: h.alias,
+      label:
+        h.hostname || h.user
+          ? `${h.alias}  (${h.user ? `${h.user}@` : ''}${h.hostname ?? h.alias})`
+          : h.alias,
+    }))
+    for (const sess of sessions) {
+      if (sess.beta.host) {
+        const v = `${sess.beta.user ? `${sess.beta.user}@` : ''}${sess.beta.host}`
+        if (!opts.some((o) => o.value === v)) opts.unshift({ value: v, label: `${v}  (已有同步)` })
+      }
+    }
+    return opts
+  }, [sshHosts, sessions])
+
+  const effectiveHost = (hostChoice === CUSTOM_HOST ? customHost : hostChoice).trim()
+
+  const openCreate = () => {
+    setCreateError(null)
+    setSshTestResult(null)
+    setCreateOpen(true)
+    mutagenService.listSshHosts().then(setSshHosts).catch(() => {})
+  }
+
+  const handlePickLocal = async () => {
+    try {
+      const dir = await mutagenService.pickLocalDir(createForm.alphaPath || undefined)
+      if (dir) {
+        setCreateForm((prev) => ({
+          ...prev,
+          alphaPath: dir,
+          name: prev.name.trim() ? prev.name : basename(dir),
+        }))
+      }
+    } catch (e) {
+      setCreateError(String(e))
+    }
+  }
 
   const copyText = (text: string, id: string) => {
     navigator.clipboard.writeText(text)
@@ -223,14 +286,14 @@ export function FileSyncPage(): React.ReactElement {
   }
 
   const handleTestSsh = async () => {
-    if (!createForm.betaTarget.trim()) {
-      setSshTestResult({ success: false, msg: '请先输入远程目标地址 (如 xiexiyang@10.1.4.42:...)' })
+    if (!effectiveHost) {
+      setSshTestResult({ success: false, msg: '请先选择或输入远程主机' })
       return
     }
     setSshTesting(true)
     setSshTestResult(null)
     try {
-      const res = await mutagenService.testSsh(createForm.betaTarget.trim())
+      const res = await mutagenService.testSsh(effectiveHost)
       setSshTestResult({ success: true, msg: res.message })
     } catch (err: unknown) {
       setSshTestResult({ success: false, msg: String(err) })
@@ -251,15 +314,18 @@ export function FileSyncPage(): React.ReactElement {
       setCreateError('请输入本地工作区路径')
       return
     }
-    if (!createForm.betaTarget.trim()) {
-      setCreateError('请输入远程或目标端路径')
+    if (!effectiveHost || !betaPath.trim()) {
+      setCreateError('请选择远程主机并选择远端目录')
       return
     }
 
     setActionLoading('creating')
     try {
-      await mutagenService.createSession(createForm)
+      await mutagenService.createSession({ ...createForm, betaTarget: `${effectiveHost}:${betaPath.trim()}` })
       setCreateOpen(false)
+      setHostChoice('')
+      setCustomHost('')
+      setBetaPath('')
       setCreateForm({
         name: '',
         alphaPath: '',
@@ -388,11 +454,7 @@ export function FileSyncPage(): React.ReactElement {
 
             <Button
               size="sm"
-              onClick={() => {
-                setCreateError(null)
-                setSshTestResult(null)
-                setCreateOpen(true)
-              }}
+              onClick={openCreate}
               disabled={!status?.installed}
               className="h-8 gap-1.5 text-xs bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white shadow-sm"
             >
@@ -478,11 +540,7 @@ export function FileSyncPage(): React.ReactElement {
             </p>
             <Button
               size="sm"
-              onClick={() => {
-                setCreateError(null)
-                setSshTestResult(null)
-                setCreateOpen(true)
-              }}
+              onClick={openCreate}
               disabled={!status?.installed}
               className="gap-1.5 text-xs"
             >
@@ -812,39 +870,89 @@ export function FileSyncPage(): React.ReactElement {
             </div>
 
             <div className="space-y-1">
-              <label className="font-semibold text-foreground">Alpha 本地工作区绝对路径</label>
-              <Input
-                placeholder="/Users/xiyangxie/workspace/..."
-                value={createForm.alphaPath}
-                onChange={(e) => setCreateForm({ ...createForm, alphaPath: e.target.value })}
-                className="h-8 text-xs"
-                required
-              />
+              <label className="font-semibold text-foreground">Alpha 本地目录</label>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  placeholder="点击右侧「选择」，或直接粘贴路径"
+                  value={createForm.alphaPath}
+                  onChange={(e) => setCreateForm({ ...createForm, alphaPath: e.target.value })}
+                  className="h-8 text-xs font-mono"
+                  required
+                />
+                <Button type="button" size="sm" variant="outline" className="h-8 gap-1 text-xs shrink-0" onClick={handlePickLocal}>
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  选择
+                </Button>
+              </div>
             </div>
 
             <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <label className="font-semibold text-foreground">Beta 目标端 (SSH user@host:path 或 本地路径)</label>
+                <label className="font-semibold text-foreground">Beta 远程主机与目录 (SSH 免密)</label>
                 <button
                   type="button"
                   onClick={handleTestSsh}
-                  disabled={sshTesting || !createForm.betaTarget.includes('@')}
+                  disabled={sshTesting || !effectiveHost}
                   className="text-violet-600 dark:text-violet-400 hover:underline flex items-center gap-1 disabled:opacity-50"
                 >
                   {sshTesting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Network className="w-3 h-3" />}
                   测试 SSH 连通性
                 </button>
               </div>
-              <Input
-                placeholder="例如: xiexiyang@10.1.4.42:~/workspace/personal/xiaonuan-agent"
-                value={createForm.betaTarget}
-                onChange={(e) => {
-                  setCreateForm({ ...createForm, betaTarget: e.target.value })
+              <Select
+                value={hostChoice || undefined}
+                onValueChange={(val) => {
+                  setHostChoice(val)
+                  setBetaPath('')
                   setSshTestResult(null)
                 }}
-                className="h-8 text-xs"
-                required
-              />
+              >
+                <SelectTrigger className="h-8 text-xs bg-background">
+                  <SelectValue placeholder="请选择主机…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {hostOptions.map((o) => (
+                    <SelectItem key={o.value} value={o.value} className="text-xs">
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={CUSTOM_HOST} className="text-xs text-violet-600 dark:text-violet-400 font-medium">
+                    手动输入 user@host…
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              {hostChoice === CUSTOM_HOST && (
+                <Input
+                  placeholder="例如: xiexiyang@10.1.4.42"
+                  value={customHost}
+                  onChange={(e) => {
+                    setCustomHost(e.target.value)
+                    setBetaPath('')
+                    setSshTestResult(null)
+                  }}
+                  className="h-8 text-xs font-mono"
+                />
+              )}
+              <div className="flex items-center gap-1.5">
+                <Input
+                  placeholder={effectiveHost ? '点击右侧「浏览」选择远端目录，或直接输入绝对路径' : '请先选择主机'}
+                  value={betaPath}
+                  onChange={(e) => setBetaPath(e.target.value)}
+                  disabled={!effectiveHost}
+                  className="h-8 text-xs font-mono"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 gap-1 text-xs shrink-0"
+                  disabled={!effectiveHost}
+                  onClick={() => setPickerOpen(true)}
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  浏览
+                </Button>
+              </div>
               {sshTestResult && (
                 <div
                   className={`text-[11px] p-2 rounded ${
@@ -897,16 +1005,28 @@ export function FileSyncPage(): React.ReactElement {
 
             <div className="space-y-1">
               <label className="font-semibold text-foreground">同步模式</label>
-              <select
-                className="w-full h-8 px-2 rounded border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-violet-500"
-                value={createForm.syncMode}
-                onChange={(e) => setCreateForm({ ...createForm, syncMode: e.target.value })}
+              <Select
+                value={createForm.syncMode || 'two-way-resolved'}
+                onValueChange={(val) => setCreateForm({ ...createForm, syncMode: val })}
               >
-                <option value="two-way-resolved">two-way-resolved (推荐双向自动解决)</option>
-                <option value="two-way-safe">two-way-safe (双向安全模式)</option>
-                <option value="one-way-safe">one-way-safe (单向安全备份)</option>
-                <option value="one-way-replica">one-way-replica (单向完全覆盖镜像)</option>
-              </select>
+                <SelectTrigger className="h-8 text-xs bg-background">
+                  <SelectValue placeholder="选择同步模式" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="two-way-resolved" className="text-xs">
+                    two-way-resolved (推荐双向自动解决)
+                  </SelectItem>
+                  <SelectItem value="two-way-safe" className="text-xs">
+                    two-way-safe (双向安全模式)
+                  </SelectItem>
+                  <SelectItem value="one-way-safe" className="text-xs">
+                    one-way-safe (单向安全备份)
+                  </SelectItem>
+                  <SelectItem value="one-way-replica" className="text-xs">
+                    one-way-replica (单向完全覆盖镜像)
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             <DialogFooter className="pt-2">
@@ -924,6 +1044,16 @@ export function FileSyncPage(): React.ReactElement {
               </Button>
             </DialogFooter>
           </form>
+        <RemoteDirPicker
+          open={pickerOpen}
+          host={effectiveHost}
+          initialPath={betaPath}
+          onClose={() => setPickerOpen(false)}
+          onSelect={(p) => {
+            setBetaPath(p)
+            setCreateForm((prev) => ({ ...prev, name: prev.name.trim() ? prev.name : basename(p) }))
+          }}
+        />
         </DialogContent>
       </Dialog>
     </div>

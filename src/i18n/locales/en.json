@@ -15,6 +15,7 @@
     "navigation": "Navigation",
     "localports": "Local Ports",
     "filesync": "File Sync",
+    "power": "Power & Awake",
     "memory": "Memory",
     "envdetector": "Environment",
     "toolbox": "Toolbox",

@@ -121,7 +121,7 @@ fn create_mutagen_cmd(bin: &str) -> Command {
     cmd
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_get_status() -> MutagenStatus {
     if let Some(status) = CACHED_STATUS.get() {
         return status.clone();
@@ -175,7 +175,7 @@ pub fn mutagen_get_status() -> MutagenStatus {
     status
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_list_sessions() -> Result<Vec<MutagenSession>, String> {
     let bin = find_mutagen_binary().ok_or_else(|| "mutagen 未安装".to_string())?;
 
@@ -204,7 +204,7 @@ pub fn mutagen_list_sessions() -> Result<Vec<MutagenSession>, String> {
     Ok(sessions)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_create_session(payload: CreateSessionPayload) -> Result<ActionResult, String> {
     let bin = find_mutagen_binary().ok_or_else(|| "mutagen 未安装".to_string())?;
 
@@ -262,7 +262,7 @@ pub fn mutagen_create_session(payload: CreateSessionPayload) -> Result<ActionRes
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_pause_session(session: String) -> Result<ActionResult, String> {
     let bin = find_mutagen_binary().ok_or_else(|| "mutagen 未安装".to_string())?;
     let mut cmd = create_mutagen_cmd(&bin);
@@ -279,7 +279,7 @@ pub fn mutagen_pause_session(session: String) -> Result<ActionResult, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_resume_session(session: String) -> Result<ActionResult, String> {
     let bin = find_mutagen_binary().ok_or_else(|| "mutagen 未安装".to_string())?;
     let mut cmd = create_mutagen_cmd(&bin);
@@ -296,7 +296,7 @@ pub fn mutagen_resume_session(session: String) -> Result<ActionResult, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_flush_session(session: String) -> Result<ActionResult, String> {
     let bin = find_mutagen_binary().ok_or_else(|| "mutagen 未安装".to_string())?;
     let mut cmd = create_mutagen_cmd(&bin);
@@ -313,7 +313,7 @@ pub fn mutagen_flush_session(session: String) -> Result<ActionResult, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_reset_session(session: String) -> Result<ActionResult, String> {
     let bin = find_mutagen_binary().ok_or_else(|| "mutagen 未安装".to_string())?;
     let mut cmd = create_mutagen_cmd(&bin);
@@ -330,7 +330,7 @@ pub fn mutagen_reset_session(session: String) -> Result<ActionResult, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_terminate_session(session: String) -> Result<ActionResult, String> {
     let bin = find_mutagen_binary().ok_or_else(|| "mutagen 未安装".to_string())?;
     let mut cmd = create_mutagen_cmd(&bin);
@@ -347,7 +347,7 @@ pub fn mutagen_terminate_session(session: String) -> Result<ActionResult, String
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mutagen_test_ssh(target: String) -> Result<ActionResult, String> {
     let host_part = if let Some(idx) = target.find(':') {
         &target[..idx]
@@ -382,5 +382,168 @@ pub fn mutagen_test_ssh(target: String) -> Result<ActionResult, String> {
         } else {
             err
         })
+    }
+}
+
+// ──────────────────────────────────────────────────
+// 目录选择：本地原生选择框 / SSH 配置主机 / 远端目录浏览
+// ──────────────────────────────────────────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SshHost {
+    /// 可直接用于 ssh / mutagen 的目标（Host 别名）
+    pub alias: String,
+    pub hostname: Option<String>,
+    pub user: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDir {
+    /// 远端解析后的绝对路径
+    pub path: String,
+    pub dirs: Vec<String>,
+}
+
+/// 弹出 macOS 原生「选择文件夹」对话框，取消时返回 None
+#[tauri::command(async)]
+pub fn mutagen_pick_local_dir(start: Option<String>) -> Result<Option<String>, String> {
+    let mut script = String::from("POSIX path of (choose folder with prompt \"选择本地同步目录\"");
+    if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) {
+        let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
+        script.push_str(&format!(" default location (POSIX file \"{}\")", escaped));
+    }
+    script.push(')');
+
+    let out = Command::new("/usr/bin/osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|e| format!("无法打开目录选择框: {}", e))?;
+
+    if out.status.success() {
+        let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let p = if p.len() > 1 { p.trim_end_matches('/').to_string() } else { p };
+        Ok(if p.is_empty() { None } else { Some(p) })
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        if err.contains("-128") || err.contains("User canceled") {
+            Ok(None)
+        } else {
+            Err(err.trim().to_string())
+        }
+    }
+}
+
+/// 解析 ~/.ssh/config 中的非通配 Host 条目
+#[tauri::command(async)]
+pub fn mutagen_list_ssh_hosts() -> Vec<SshHost> {
+    let Some(home) = std::env::var_os("HOME") else { return vec![] };
+    let Ok(text) = std::fs::read_to_string(PathBuf::from(home).join(".ssh").join("config")) else {
+        return vec![];
+    };
+
+    let mut hosts: Vec<SshHost> = Vec::new();
+    let mut current: Vec<usize> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(2, |c: char| c.is_whitespace() || c == '=');
+        let key = parts.next().unwrap_or("").to_ascii_lowercase();
+        let val = parts.next().unwrap_or("").trim().trim_start_matches('=').trim();
+        match key.as_str() {
+            "host" => {
+                current.clear();
+                for alias in val.split_whitespace() {
+                    if alias.contains('*') || alias.contains('?') || alias.starts_with('!') {
+                        continue;
+                    }
+                    hosts.push(SshHost { alias: alias.to_string(), hostname: None, user: None });
+                    current.push(hosts.len() - 1);
+                }
+            }
+            "hostname" => {
+                for &i in &current {
+                    hosts[i].hostname = Some(val.to_string());
+                }
+            }
+            "user" => {
+                for &i in &current {
+                    hosts[i].user = Some(val.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    hosts
+}
+
+fn valid_ssh_target(host: &str) -> bool {
+    !host.is_empty()
+        && !host.starts_with('-')
+        && !host.chars().any(|c| c.is_whitespace() || c == ';' || c == '\'' || c == '"')
+}
+
+/// 列出远端目录下的子目录（免密 SSH，BatchMode 下不会卡在密码提示）
+#[tauri::command(async)]
+pub fn mutagen_list_remote_dir(host: String, path: Option<String>) -> Result<RemoteDir, String> {
+    let host = host.trim().to_string();
+    if !valid_ssh_target(&host) {
+        return Err("无效的主机地址".to_string());
+    }
+
+    // 单引号转义，防止路径中的特殊字符被远端 shell 解释
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let cd = match path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        None | Some("~") => "cd".to_string(),
+        Some(p) if p.starts_with("~/") => format!("cd ~/{}", quote(&p[2..])),
+        Some(p) => format!("cd {}", quote(p)),
+    };
+    let remote_cmd = format!("{} && pwd && ls -1Ap | grep '/$'", cd);
+
+    let out = Command::new("ssh")
+        .args([
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=6",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "--",
+            &host,
+            &remote_cmd,
+        ])
+        .output()
+        .map_err(|e| format!("无法执行 ssh: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut lines = stdout.lines();
+    // grep 无匹配（空目录）时退出码为 1，但 pwd 已输出，仍视为成功
+    let Some(pwd) = lines.next().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() { "无法访问该目录".to_string() } else { err });
+    };
+    let dirs = lines
+        .map(|l| l.trim().trim_end_matches('/').to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    Ok(RemoteDir { path: pwd, dirs })
+}
+
+/// 在远端创建目录（mkdir -p）
+#[tauri::command(async)]
+pub fn mutagen_make_remote_dir(host: String, path: String) -> Result<ActionResult, String> {
+    let host = host.trim().to_string();
+    if !valid_ssh_target(&host) || path.trim().is_empty() {
+        return Err("无效的主机或路径".to_string());
+    }
+    let quoted = format!("'{}'", path.trim().replace('\'', "'\\''"));
+    let out = Command::new("ssh")
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "--", &host, &format!("mkdir -p {}", quoted)])
+        .output()
+        .map_err(|e| format!("无法执行 ssh: {}", e))?;
+    if out.status.success() {
+        Ok(ActionResult { success: true, message: "已创建".to_string() })
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
 }

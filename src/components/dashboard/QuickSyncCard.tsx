@@ -57,10 +57,10 @@ export function QuickSyncCard(): React.ReactElement {
       onClick={handleCardClick}
       className="group cursor-pointer select-none space-y-2.5 transition-all"
     >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-          <FolderSync className="h-3.5 w-3.5 text-violet-500" />
-          <span>双机文件同步 (Mutagen)</span>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/90 truncate">
+          <FolderSync className="h-3.5 w-3.5 text-violet-500 shrink-0" />
+          <span className="truncate">双机同步</span>
         </div>
         <div className="flex items-center gap-1">
           {sessions.length > 0 && (
@@ -96,22 +96,22 @@ export function QuickSyncCard(): React.ReactElement {
             <span>暂无活跃同步会话，点击创建</span>
           </div>
         ) : (
-          <div className="flex items-center justify-between w-full">
-            <div className="flex items-center gap-2 text-xs">
+          <div className="flex items-center justify-between gap-2 w-full min-w-0">
+            <div className="flex items-center gap-1.5 text-xs shrink-0">
               {issueCount > 0 ? (
                 <span className="flex items-center gap-1 text-rose-500 font-medium">
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  {issueCount} 个会话异常/冲突
+                  {issueCount} 异常
                 </span>
               ) : (
                 <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  {watchingCount}/{sessions.length} 个会话实时监听就绪
+                  {watchingCount}/{sessions.length} 监听中
                 </span>
               )}
             </div>
 
-            <div className="text-[11px] text-muted-foreground font-mono truncate max-w-[150px]">
+            <div className="text-[11px] text-muted-foreground font-mono truncate">
               {sessions.map((s) => s.name || s.identifier.slice(0, 8)).join(', ')}
             </div>
           </div>

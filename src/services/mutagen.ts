@@ -52,6 +52,17 @@ export interface ActionResult {
   message: string
 }
 
+export interface SshHost {
+  alias: string
+  hostname?: string
+  user?: string
+}
+
+export interface RemoteDir {
+  path: string
+  dirs: string[]
+}
+
 export const mutagenService = {
   getStatus(): Promise<MutagenStatus> {
     return invoke<MutagenStatus>('mutagen_get_status')
@@ -87,5 +98,21 @@ export const mutagenService = {
 
   testSsh(target: string): Promise<ActionResult> {
     return invoke<ActionResult>('mutagen_test_ssh', { target })
+  },
+
+  pickLocalDir(start?: string): Promise<string | null> {
+    return invoke<string | null>('mutagen_pick_local_dir', { start: start || null })
+  },
+
+  listSshHosts(): Promise<SshHost[]> {
+    return invoke<SshHost[]>('mutagen_list_ssh_hosts')
+  },
+
+  listRemoteDir(host: string, path?: string): Promise<RemoteDir> {
+    return invoke<RemoteDir>('mutagen_list_remote_dir', { host, path: path || null })
+  },
+
+  makeRemoteDir(host: string, path: string): Promise<ActionResult> {
+    return invoke<ActionResult>('mutagen_make_remote_dir', { host, path })
   },
 }

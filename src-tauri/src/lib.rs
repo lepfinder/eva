@@ -9,6 +9,7 @@ pub mod http_server;
 pub mod local_ports;
 pub mod media_assets;
 pub mod media_embed;
+pub mod media_library;
 pub mod memory_analyzer;
 pub mod navigation;
 pub mod settings;
@@ -17,6 +18,7 @@ pub mod vault;
 pub mod visual_recall;
 pub mod whiteboard;
 pub mod mutagen;
+pub mod power;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -136,6 +138,7 @@ pub fn run() {
 
             // 预热悬浮提示条窗口，保证第一条提示也能渲染出来
             toast::prewarm(app.handle());
+            power::init(app.handle());
 
             // Initialise activity tracker (creates DB, starts polling)
             let activity_state = activity_tracker::init(app.handle());
@@ -151,6 +154,9 @@ pub fn run() {
 
             // Initialise media assets library
             let media_assets_state = media_assets::init(app.handle());
+            if let Ok(g) = media_assets_state.lock() {
+                media_library::allow_root_in_asset_scope(app.handle(), &g.user_data_dir);
+            }
             app.manage(media_assets_state);
 
             // Initialise media embeddings (Ollama)
@@ -172,8 +178,9 @@ pub fn run() {
             // Initialise Tray Icon for Time Receipt
             let show_receipt_item = MenuItem::with_id(app, "show_receipt", "🧾 查看时间小票", true, None::<&str>)?;
             let open_main_item = MenuItem::with_id(app, "open_main", "💻 打开 EVA 主界面", true, None::<&str>)?;
+            let awake_item = MenuItem::with_id(app, "toggle_awake", "☕ 切换保持唤醒 (1h)", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "❌ 退出 EVA", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_receipt_item, &open_main_item, &quit_item])?;
+            let tray_menu = Menu::with_items(app, &[&show_receipt_item, &open_main_item, &awake_item, &quit_item])?;
 
             let tray_icon = app.default_window_icon().cloned();
             let mut tray_builder = TrayIconBuilder::with_id("main_tray")
@@ -199,6 +206,14 @@ pub fn run() {
                             let _ = win.show();
                             let _ = win.unminimize();
                             let _ = win.set_focus();
+                        }
+                    }
+                    "toggle_awake" => {
+                        if power::power_awake_status().active {
+                            power::power_awake_stop();
+                            toast::show(app, "保持唤醒", "已关闭，Mac 恢复正常休眠");
+                        } else if power::power_awake_start("display".to_string(), Some(3600)).is_ok() {
+                            toast::show(app, "保持唤醒", "已开启 1 小时（防息屏）");
                         }
                     }
                     "quit" => {
@@ -394,6 +409,23 @@ pub fn run() {
             media_assets::media_assets_delete,
             media_assets::media_assets_import_piclist,
             media_assets::media_assets_stats,
+            // Media Library (local-first + AI organize)
+            media_library::media_library_get_config,
+            media_library::media_library_save_config,
+            media_library::media_library_pick_folder,
+            media_library::media_library_list_folders,
+            media_library::media_library_import_bytes,
+            media_library::media_library_upload_asset_to_cdn,
+            media_library::media_library_reveal_in_finder,
+            media_library::media_library_open_path,
+            media_library::media_library_open_inbox,
+            media_library::media_library_scan_paths,
+            media_library::media_library_scan_inbox,
+            media_library::media_library_plan_organize,
+            media_library::media_library_execute_organize,
+            media_library::media_library_list_batches,
+            media_library::media_library_undo_batch,
+            media_library::media_library_ensure_video_thumb,
             // Media embeddings / semantic search
             media_embed::media_embed_get_config,
             media_embed::media_embed_save_config,
@@ -440,6 +472,18 @@ pub fn run() {
             mutagen::mutagen_reset_session,
             mutagen::mutagen_terminate_session,
             mutagen::mutagen_test_ssh,
+            mutagen::mutagen_pick_local_dir,
+            mutagen::mutagen_list_ssh_hosts,
+            mutagen::mutagen_list_remote_dir,
+            mutagen::mutagen_make_remote_dir,
+            // Power & Awake
+            power::power_awake_status,
+            power::power_awake_start,
+            power::power_awake_stop,
+            power::power_battery_info,
+            power::power_top_processes,
+            power::power_get_guard_config,
+            power::power_set_guard_config,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

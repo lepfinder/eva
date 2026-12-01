@@ -14,6 +14,7 @@ import {
   Pipette,
   BookOpen,
   FolderSync,
+  BatteryCharging,
 } from 'lucide-react'
 
 export type ToolId =
@@ -26,6 +27,7 @@ export type ToolId =
   | 'sql-generator'
   | 'local-ports'
   | 'file-sync'
+  | 'power'
   | 'env-detector'
   | 'color-picker'
   | 'cheatsheet'
@@ -33,6 +35,7 @@ export type ToolId =
 export type SidebarToolNav =
   | 'localports'
   | 'filesync'
+  | 'power'
   | 'memory'
   | 'envdetector'
 
@@ -60,6 +63,13 @@ export const diagnosticTools: ToolConfig[] = [
     description: '监控和管理双机/远程代码同步，支持实时双向监听、冲突排查与一键强制刷写',
     icon: <FolderSync className="h-8 w-8" />,
     nav: 'filesync',
+  },
+  {
+    id: 'power',
+    title: '电源与唤醒',
+    description: '防止 Mac 息屏休眠，监控电池健康、功率与充电上限提醒',
+    icon: <BatteryCharging className="h-8 w-8" />,
+    nav: 'power',
   },
   {
     id: 'memory-analyzer',

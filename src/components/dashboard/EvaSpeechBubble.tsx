@@ -185,66 +185,42 @@ export function EvaSpeechBubble(): React.ReactElement {
         }
     }, [fetchCompanionSpeech])
 
-    if (!message) return <></>
+    if (!message && !loading) return <></>
 
     return (
-        <div 
-            className="group relative pointer-events-auto w-[280px] xl:w-[310px] transition-all duration-300 animate-in fade-in slide-in-from-bottom-2"
+        <div
+            className="group w-full rounded-xl border border-border/70 bg-card px-4 py-2.5 flex items-center justify-between gap-3 transition-colors hover:border-violet-400/40 dark:hover:border-violet-600/40"
             onMouseEnter={() => setHovered(true)}
             onMouseLeave={() => setHovered(false)}
         >
-            {/* 对话气泡主体 */}
-            <div 
-                className="relative rounded-2xl p-3.5 sm:p-4 shadow-[0_10px_35px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.45)] border border-white/70 dark:border-white/10 transition-all duration-300 hover:border-violet-300/60 dark:hover:border-violet-700/50 hover:shadow-[0_14px_45px_rgba(139,92,246,0.12)]"
-                style={{
-                    background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 250, 252, 0.78) 100%)',
-                    backdropFilter: 'blur(20px)',
-                    WebkitBackdropFilter: 'blur(20px)',
-                }}
-            >
-                {/* 顶部标识条 */}
-                <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-1.5">
-                        <span className="flex h-2 w-2 rounded-full bg-violet-500 shadow-[0_0_8px_rgba(139,92,246,0.6)] animate-pulse" />
-                        <span className="text-[11px] font-semibold tracking-wider text-violet-600 dark:text-violet-400 flex items-center gap-1">
-                            <Activity className="h-3 w-3 inline" />
-                            EVA · 状态洞察
-                        </span>
-                    </div>
-
-                    {/* 换一句按钮 */}
-                    <button
-                        onClick={() => fetchCompanionSpeech(true)}
-                        disabled={loading}
-                        className={`text-[11px] text-zinc-400 hover:text-violet-600 dark:hover:text-violet-300 flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-violet-50 dark:hover:bg-violet-950/40 transition-all ${hovered ? 'opacity-100' : 'opacity-70'}`}
-                        title="点击让 EVA 重新感知并换一句"
-                    >
-                        <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin text-violet-500' : ''}`} />
-                        <span>换一句</span>
-                    </button>
-                </div>
-
-                {/* 动态内容正文 */}
-                <p className="text-[13px] text-zinc-700 dark:text-zinc-200 leading-relaxed font-normal select-none">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span className="inline-flex items-center gap-1.5 shrink-0 rounded-md bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:text-violet-400">
+                    <span className="h-1.5 w-1.5 rounded-full bg-violet-500 animate-pulse" />
+                    <Activity className="h-3 w-3" />
+                    EVA 洞察
+                </span>
+                <p className="text-[13px] text-foreground/85 truncate sm:whitespace-normal leading-snug select-text">
                     {loading ? (
-                        <span className="inline-flex items-center gap-1.5 text-zinc-400 animate-pulse text-xs">
+                        <span className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
                             <Sparkles className="h-3.5 w-3.5 text-violet-400 animate-spin" />
-                            EVA 正在观察你的专注状态...
+                            正在观察当前工作上下文…
                         </span>
                     ) : (
                         message
                     )}
                 </p>
-
-                {/* 气泡小尾巴 (指向左下方的 EVA 头侧) */}
-                <div 
-                    className="absolute -bottom-1.5 left-8 w-3.5 h-3.5 rotate-45 border-r border-b border-white/70 dark:border-white/10"
-                    style={{
-                        background: 'rgba(255, 255, 255, 0.85)',
-                        backdropFilter: 'blur(20px)',
-                    }}
-                />
             </div>
+
+            <button
+                type="button"
+                onClick={() => fetchCompanionSpeech(true)}
+                disabled={loading}
+                className={`shrink-0 text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-muted transition-all ${hovered ? 'opacity-100' : 'opacity-70'}`}
+                title="让 EVA 重新感知并换一句"
+            >
+                <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin text-violet-500' : ''}`} />
+                <span>换一句</span>
+            </button>
         </div>
     )
 }

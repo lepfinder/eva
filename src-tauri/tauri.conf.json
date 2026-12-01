@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "EVA",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "identifier": "com.xiyangxie.eva",
   "build": {
     "frontendDist": "../dist",
@@ -82,7 +82,8 @@
         "scope": [
           "$APPDATA/userData/clipboard-images/**",
           "$APPDATA/userData/screenshots/**",
-          "$APPDATA/userData/whiteboard/**"
+          "$APPDATA/userData/whiteboard/**",
+          "$APPDATA/userData/media-thumbs/**"
         ]
       }
     }
