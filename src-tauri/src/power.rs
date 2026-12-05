@@ -5,6 +5,8 @@
 //! - 充电上限：软件守卫（超过上限 / 低电量时弹出 HUD 提醒），不写 SMC，无需管理员权限。
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -146,7 +148,10 @@ pub struct BatteryInfo {
     pub current_mah: i64,
     pub max_mah: i64,
     pub design_mah: i64,
+    /// 与 macOS 系统设置一致的电池最大容量百分比（优先 system_profiler，回落原始容量比）
     pub health_percent: f64,
+    /// AppleRawMaxCapacity / DesignCapacity 的原始底层百分比
+    pub raw_health_percent: f64,
     pub adapter_watts: i64,
     /// 剩余时间（分钟），None 表示计算中或不适用
     pub time_remaining_min: Option<i64>,
@@ -194,6 +199,41 @@ fn parse_adapter_watts(text: &str) -> i64 {
         }
     }
     0
+}
+
+static SYS_HEALTH_CACHE: Mutex<(u64, Option<f64>)> = Mutex::new((0, None));
+
+/// 读取 macOS 系统设置口径的 Maximum Capacity（缓存 5 分钟，避免高频调用 system_profiler）
+fn cached_system_max_capacity() -> Option<f64> {
+    let now = now_secs();
+    if let Ok(cache) = SYS_HEALTH_CACHE.lock() {
+        if cache.0 > 0 && now.saturating_sub(cache.0) < 300 {
+            return cache.1;
+        }
+    }
+    let parsed = Command::new("/usr/sbin/system_profiler")
+        .args(["SPPowerDataType"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            let text = String::from_utf8_lossy(&o.stdout);
+            for line in text.lines() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("Maximum Capacity:") {
+                    let num = rest.trim().trim_end_matches('%').trim();
+                    if let Ok(v) = num.parse::<f64>() {
+                        if v > 0.0 && v <= 105.0 {
+                            return Some(v);
+                        }
+                    }
+                }
+            }
+            None
+        });
+    if let Ok(mut cache) = SYS_HEALTH_CACHE.lock() {
+        *cache = (now, parsed);
+    }
+    parsed
 }
 
 fn low_power_mode_enabled() -> bool {
@@ -258,8 +298,9 @@ pub fn read_battery() -> BatteryInfo {
         0.0
     };
     if info.design_mah > 0 && max_mah > 0 {
-        info.health_percent = max_mah as f64 / info.design_mah as f64 * 100.0;
+        info.raw_health_percent = max_mah as f64 / info.design_mah as f64 * 100.0;
     }
+    info.health_percent = cached_system_max_capacity().unwrap_or(info.raw_health_percent);
 
     info.is_charging = get_bool(&m, "IsCharging");
     info.external_connected = get_bool(&m, "ExternalConnected");
@@ -350,6 +391,8 @@ impl Default for PowerGuardConfig {
 
 static GUARD_CONFIG: Mutex<Option<PowerGuardConfig>> = Mutex::new(None);
 static GUARD_STARTED: AtomicBool = AtomicBool::new(false);
+/// EVA 发起的软放电目标电量（`batt adapter disable`）：电量降至 <= 目标时自动执行 `batt adapter enable`
+static DISCHARGE_TARGET: Mutex<Option<u32>> = Mutex::new(None);
 
 fn config_path(app: &AppHandle) -> Option<std::path::PathBuf> {
     Some(
@@ -398,17 +441,24 @@ pub fn power_set_guard_config(app: AppHandle, config: PowerGuardConfig) -> Resul
     Ok(())
 }
 
-/// 启动后台守卫线程（幂等）。每 30 秒检查一次，同一类告警 10 分钟内只提醒一次。
+/// 应用退出时的安全兜底：如果 EVA 正在主导软放电，退出前恢复电源适配器直供，防止电池放空。
+pub fn cleanup_on_exit() {
+    let had_target = DISCHARGE_TARGET.lock().unwrap().take().is_some();
+    if had_target {
+        let _ = run_batt_args(&["adapter", "enable"]);
+    }
+}
+
+/// 启动后台守卫线程（幂等）。每 10 秒检查一次软放电目标、温度告警与低电量解除防息屏。
 pub fn init(app: &AppHandle) {
     if GUARD_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut last_limit_alert = 0u64;
         let mut last_temp_alert = 0u64;
         loop {
-            std::thread::sleep(Duration::from_secs(30));
+            std::thread::sleep(Duration::from_secs(10));
             let cfg = current_config(&app);
             let b = read_battery();
             if !b.has_battery {
@@ -416,17 +466,25 @@ pub fn init(app: &AppHandle) {
             }
             let now = now_secs();
 
-            if cfg.charge_limit_enabled
-                && b.external_connected
-                && b.percent >= cfg.charge_limit as f64
-                && now.saturating_sub(last_limit_alert) > 600
-            {
-                last_limit_alert = now;
-                crate::toast::warn(
-                    &app,
-                    "电量已达充电上限",
-                    &format!("当前 {:.0}%，建议拔掉电源（上限 {}%）", b.percent, cfg.charge_limit),
-                );
+            // 软放电自动停放守卫：降至目标上限后立即恢复适配器直供
+            let target_opt = *DISCHARGE_TARGET.lock().unwrap();
+            if let Some(target) = target_opt {
+                if b.percent <= target as f64 {
+                    *DISCHARGE_TARGET.lock().unwrap() = None;
+                    if run_batt_args(&["adapter", "enable"]).is_ok() {
+                        crate::toast::show(
+                            &app,
+                            "已放电至目标上限",
+                            &format!("电量已降至 {:.0}%（目标 {}%），已自动恢复适配器直供", b.percent, target),
+                        );
+                    }
+                } else {
+                    // 若外部已手动恢复适配器，同步清理状态
+                    let st = read_batt_status();
+                    if st.adapter_enabled == Some(true) {
+                        *DISCHARGE_TARGET.lock().unwrap() = None;
+                    }
+                }
             }
 
             if b.temperature_c >= cfg.temp_alert_c && now.saturating_sub(last_temp_alert) > 600 {
@@ -458,6 +516,386 @@ pub fn init(app: &AppHandle) {
     });
 }
 
+// ──────────────────────────────────────────────────
+// batt 硬件充电上限集成（Apple Silicon，只通过 batt CLI/daemon 控制，EVA 自身不提权）
+// ──────────────────────────────────────────────────
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BattStatus {
+    pub installed: bool,
+    pub daemon_running: bool,
+    pub enabled: bool,
+    pub upper_limit: Option<u32>,
+    pub lower_limit: Option<u32>,
+    pub charging: Option<bool>,
+    pub plugged_in: Option<bool>,
+    pub adapter_enabled: Option<bool>,
+    /// 非空时表示正在执行临时充满（如 "full" / "100%"）
+    pub one_time_charge: Option<String>,
+    /// EVA 管理的软放电目标电量（降至该值以下自动恢复适配器直供）
+    pub discharge_target: Option<u32>,
+    /// 固件允许的档位（若 batt 返回固定集合则使用，否则给默认常见档位）
+    pub allowed_limits: Vec<u32>,
+    pub error: Option<String>,
+}
+
+fn find_batt_bin() -> Option<PathBuf> {
+    let candidates = [
+        "/opt/homebrew/bin/batt",
+        "/usr/local/bin/batt",
+        "/opt/homebrew/opt/batt/bin/batt",
+    ];
+    for c in candidates {
+        let p = PathBuf::from(c);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(out) = Command::new("/usr/bin/which").arg("batt").output() {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                let p = PathBuf::from(s);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn json_u32_at(val: &Value, pointers: &[&str]) -> Option<u32> {
+    for ptr in pointers {
+        if let Some(n) = val.pointer(ptr).and_then(|v| v.as_u64()) {
+            return Some(n as u32);
+        }
+    }
+    None
+}
+
+fn json_bool_at(val: &Value, pointers: &[&str]) -> Option<bool> {
+    for ptr in pointers {
+        if let Some(b) = val.pointer(ptr).and_then(|v| v.as_bool()) {
+            return Some(b);
+        }
+    }
+    None
+}
+
+fn json_str_at(val: &Value, pointers: &[&str]) -> Option<String> {
+    for ptr in pointers {
+        if let Some(s) = val.pointer(ptr).and_then(|v| v.as_str()) {
+            let t = s.trim();
+            if !t.is_empty() && t != "none" && t != "inactive" && t != "disabled" {
+                return Some(t.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn json_u32_vec_at(val: &Value, pointers: &[&str]) -> Vec<u32> {
+    for ptr in pointers {
+        if let Some(arr) = val.pointer(ptr).and_then(|v| v.as_array()) {
+            let nums: Vec<u32> = arr
+                .iter()
+                .filter_map(|x| x.as_u64().map(|n| n as u32))
+                .filter(|n| *n >= 50 && *n <= 100)
+                .collect();
+            if !nums.is_empty() {
+                return nums;
+            }
+        }
+    }
+    vec![]
+}
+
+pub fn read_batt_status() -> BattStatus {
+    let Some(bin) = find_batt_bin() else {
+        return BattStatus {
+            installed: false,
+            allowed_limits: vec![60, 70, 80, 90],
+            ..Default::default()
+        };
+    };
+
+    let output = match Command::new(&bin).args(["status", "--json"]).output() {
+        Ok(o) => o,
+        Err(e) => {
+            return BattStatus {
+                installed: true,
+                daemon_running: false,
+                allowed_limits: vec![60, 70, 80, 90],
+                error: Some(format!("执行 batt 失败: {}", e)),
+                ..Default::default()
+            };
+        }
+    };
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        return BattStatus {
+            installed: true,
+            daemon_running: false,
+            allowed_limits: vec![60, 70, 80, 90],
+            error: if msg.is_empty() {
+                Some("batt 后台守护进程未运行".into())
+            } else {
+                Some(msg)
+            },
+            ..Default::default()
+        };
+    }
+
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let val: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => {
+            return BattStatus {
+                installed: true,
+                daemon_running: true,
+                allowed_limits: vec![60, 70, 80, 90],
+                error: Some("解析 batt status --json 失败".into()),
+                ..Default::default()
+            };
+        }
+    };
+
+    let upper = json_u32_at(
+        &val,
+        &[
+            "/configuration/upperLimitPercent",
+            "/config/limit",
+            "/config/upperLimit",
+            "/config/upper_limit",
+            "/limit",
+            "/upperLimit",
+            "/upper_limit",
+            "/chargeLimit",
+            "/charge_limit",
+        ],
+    );
+    let lower = json_u32_at(
+        &val,
+        &[
+            "/configuration/lowerLimitPercent",
+            "/config/lowerLimit",
+            "/config/lower_limit",
+            "/lowerLimit",
+            "/lower_limit",
+        ],
+    );
+    let charging = json_bool_at(
+        &val,
+        &[
+            "/charging/allowCharging",
+            "/charging",
+            "/battery/charging",
+            "/state/charging",
+        ],
+    );
+    let plugged_in = json_bool_at(
+        &val,
+        &[
+            "/charging/pluggedIn",
+            "/pluggedIn",
+            "/plugged_in",
+            "/battery/pluggedIn",
+            "/state/pluggedIn",
+        ],
+    );
+    let adapter_enabled = json_bool_at(
+        &val,
+        &[
+            "/charging/useAdapter",
+            "/adapter",
+            "/adapterEnabled",
+            "/adapter_enabled",
+            "/state/adapter",
+        ],
+    );
+    let one_time_charge = json_u32_at(
+        &val,
+        &[
+            "/configuration/chargeOnceTargetPercent",
+            "/config/chargeOnceTargetPercent",
+        ],
+    )
+    .map(|pct| format!("{}%", pct))
+    .or_else(|| {
+        json_str_at(
+            &val,
+            &[
+                "/oneTimeCharge",
+                "/one_time_charge",
+                "/chargeOnce",
+                "/charge_once",
+                "/state/oneTimeCharge",
+            ],
+        )
+    });
+    let mut allowed = json_u32_vec_at(
+        &val,
+        &[
+            "/compatibility/allowedLimits",
+            "/allowedLimits",
+            "/allowed_limits",
+            "/supportedLimits",
+            "/supported_limits",
+            "/nativeLimits",
+            "/native_limits",
+        ],
+    );
+    allowed.retain(|x| *x < 100);
+    if allowed.is_empty() {
+        allowed = vec![60, 70, 80, 90];
+    }
+
+    let enabled = json_bool_at(&val, &["/configuration/enabled", "/config/enabled"])
+        .unwrap_or_else(|| upper.map(|u| u > 0 && u < 100).unwrap_or(false));
+
+    // 若外部已手动恢复适配器，自动同步清理软放电目标
+    let discharge_target = {
+        let mut dt = DISCHARGE_TARGET.lock().unwrap();
+        if adapter_enabled == Some(true) && dt.is_some() {
+            *dt = None;
+        }
+        *dt
+    };
+
+    BattStatus {
+        installed: true,
+        daemon_running: true,
+        enabled,
+        upper_limit: upper,
+        lower_limit: lower,
+        charging,
+        plugged_in,
+        adapter_enabled,
+        one_time_charge,
+        discharge_target,
+        allowed_limits: allowed,
+        error: None,
+    }
+}
+
+fn ensure_adapter_enabled_if_needed() {
+    let had_target = DISCHARGE_TARGET.lock().unwrap().take().is_some();
+    if had_target || read_batt_status().adapter_enabled == Some(false) {
+        let _ = run_batt_args(&["adapter", "enable"]);
+    }
+}
+
+fn run_batt_args(args: &[&str]) -> Result<BattStatus, String> {
+    let bin = find_batt_bin().ok_or_else(|| "未安装 batt，请先运行 brew install batt".to_string())?;
+    let out = Command::new(&bin)
+        .args(args)
+        .output()
+        .map_err(|e| format!("执行 batt 失败: {}", e))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(if msg.is_empty() {
+            format!("batt {:?} 执行失败", args)
+        } else {
+            msg
+        });
+    }
+    Ok(read_batt_status())
+}
+
+#[tauri::command]
+pub async fn power_batt_status() -> BattStatus {
+    tauri::async_runtime::spawn_blocking(read_batt_status)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn power_batt_set_limit(limit: u32) -> Result<BattStatus, String> {
+    let clamped = limit.clamp(50, 100);
+    tauri::async_runtime::spawn_blocking(move || {
+        if clamped >= 100 {
+            ensure_adapter_enabled_if_needed();
+            run_batt_args(&["disable"])
+        } else {
+            let s = clamped.to_string();
+            let res = run_batt_args(&["limit", &s])?;
+            // 若正在软放电，同步调整目标；若当前电量已达新目标则立即恢复适配器
+            let cur_target = *DISCHARGE_TARGET.lock().unwrap();
+            if cur_target.is_some() {
+                let b = read_battery();
+                if b.percent <= clamped as f64 {
+                    *DISCHARGE_TARGET.lock().unwrap() = None;
+                    return run_batt_args(&["adapter", "enable"]);
+                } else {
+                    *DISCHARGE_TARGET.lock().unwrap() = Some(clamped);
+                    return Ok(read_batt_status());
+                }
+            }
+            Ok(res)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn power_batt_disable() -> Result<BattStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        ensure_adapter_enabled_if_needed();
+        run_batt_args(&["disable"])
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn power_batt_charge_once(action: String) -> Result<BattStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || match action.as_str() {
+        "full" => {
+            ensure_adapter_enabled_if_needed();
+            run_batt_args(&["charge", "full"])
+        }
+        "cancel" => run_batt_args(&["charge", "cancel"]),
+        _ => Err("仅支持 full / cancel".into()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn power_batt_discharge(action: String, target: Option<u32>) -> Result<BattStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || match action.as_str() {
+        "start" => {
+            let st = read_batt_status();
+            if !st.daemon_running {
+                return Err("batt 守护进程未运行，无法启动软放电".into());
+            }
+            let goal = target.or(st.upper_limit).unwrap_or(80).clamp(50, 99);
+            let b = read_battery();
+            if b.has_battery && b.percent <= goal as f64 {
+                return Err(format!("当前电量 {:.0}% 已不高于目标 {}%，无需软放电", b.percent, goal));
+            }
+            run_batt_args(&["adapter", "disable"])?;
+            *DISCHARGE_TARGET.lock().unwrap() = Some(goal);
+            Ok(read_batt_status())
+        }
+        "stop" => {
+            *DISCHARGE_TARGET.lock().unwrap() = None;
+            run_batt_args(&["adapter", "enable"])
+        }
+        _ => Err("仅支持 start / stop".into()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +915,14 @@ mod tests {
     fn negative_amperage_wraps() {
         let m = parse_ioreg("      \"InstantAmperage\" = 18446744073709551000\n");
         assert!(get_i64(&m, "InstantAmperage").unwrap() < 0);
+    }
+
+    #[test]
+    fn read_real_batt_status() {
+        let st = read_batt_status();
+        println!("{:#?}", st);
+        if st.installed && st.daemon_running {
+            assert!(st.error.is_none());
+        }
     }
 }

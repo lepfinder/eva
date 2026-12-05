@@ -13,7 +13,6 @@ import { VisualRecallPage } from '@/pages/VisualRecallPage'
 import { MediaAssetsPage } from '@/pages/MediaAssetsPage'
 import { WhiteboardPage } from '@/pages/WhiteboardPage'
 import { LocalPortsPage } from '@/pages/LocalPortsPage'
-import { FileSyncPage } from '@/pages/FileSyncPage'
 import { PowerPage } from '@/pages/PowerPage'
 import { MemoryAnalyzerPage } from '@/pages/MemoryAnalyzerPage'
 import { EnvDetectorPage } from '@/pages/EnvDetectorPage'
@@ -26,7 +25,6 @@ const NAV_TITLE_MAP: Record<NavItem, string> = {
   dashboard: '仪表盘',
   navigation: '网站导航',
   localports: '本地端口',
-  filesync: '文件同步',
   power: '电源与唤醒',
   memory: '内存分析',
   envdetector: '环境探测',
@@ -68,6 +66,16 @@ export function MainLayoutContents(): React.ReactElement {
     const cleanup = window.api.navigate.onHotkey((path) => {
       console.log('[MainLayout] Hotkey navigate to:', path)
       // 根据路径映射到 NavItem
+      if (path === '/file-sync') {
+        setSettingsInitialTab(null)
+        setActiveNav('toolbox')
+        setTimeout(() => {
+          window.dispatchEvent(
+            new CustomEvent('open-tool', { detail: { toolId: 'file-sync' } }),
+          )
+        }, 100)
+        return
+      }
       const pathToNav: Record<string, NavItem> = {
         '/vault': 'vault',
         '/time-auditor': 'timeauditor',
@@ -79,7 +87,6 @@ export function MainLayoutContents(): React.ReactElement {
         '/visual-recall': 'visualrecall',
         '/media-assets': 'mediaassets',
         '/whiteboard': 'whiteboard',
-        '/file-sync': 'filesync'
       }
       const navItem = pathToNav[path]
       if (navItem) {
@@ -207,8 +214,6 @@ export function MainLayoutContents(): React.ReactElement {
         return <NavigationPage />
       case 'localports':
         return <LocalPortsPage />
-      case 'filesync':
-        return <FileSyncPage />
       case 'power':
         return <PowerPage />
       case 'memory':
@@ -241,7 +246,6 @@ export function MainLayoutContents(): React.ReactElement {
     activeNav === 'dashboard' ||
     activeNav === 'navigation' ||
     activeNav === 'localports' ||
-    activeNav === 'filesync' ||
     activeNav === 'power' ||
     activeNav === 'memory' ||
     activeNav === 'envdetector' ||
@@ -252,6 +256,9 @@ export function MainLayoutContents(): React.ReactElement {
     activeNav === 'visualrecall' ||
     activeNav === 'mediaassets' ||
     activeNav === 'whiteboard'
+
+  // 白板自带侧栏+画布，需要真正全幅，不能再套一层 px/pb
+  const isBleedPage = activeNav === 'whiteboard'
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background">
@@ -272,8 +279,14 @@ export function MainLayoutContents(): React.ReactElement {
           }}
         />
         {isFullHeightPage ? (
-          // 导航页面/工具箱：完全填满，自己管理滚动
-          <main className="flex-1 overflow-hidden px-6 pb-6 pt-1">
+          // 全高页面：自己管理滚动；白板额外取消外边距以免侧栏/画布互相叠盖
+          <main
+            className={
+              isBleedPage
+                ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+                : 'flex-1 overflow-hidden px-6 pb-6 pt-1'
+            }
+          >
             {renderPage()}
           </main>
         ) : (

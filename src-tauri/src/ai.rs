@@ -20,6 +20,12 @@ pub struct AiChatRequest {
     /// Qwen3-family hybrid thinking switch; only injected into the payload when set.
     #[serde(default)]
     pub enable_thinking: Option<bool>,
+    /// OpenAI-compatible function calling tools schema.
+    #[serde(default)]
+    pub tools: Option<serde_json::Value>,
+    /// OpenAI-compatible tool_choice ("auto" | "none" | object).
+    #[serde(default)]
+    pub tool_choice: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -318,6 +324,12 @@ pub async fn ai_chat_completion(
     }
     if let Some(thinking) = request.enable_thinking {
         payload["enable_thinking"] = serde_json::json!(thinking);
+    }
+    if let Some(tools) = request.tools {
+        payload["tools"] = tools;
+    }
+    if let Some(tool_choice) = request.tool_choice {
+        payload["tool_choice"] = tool_choice;
     }
 
     let payload_str = payload.to_string();

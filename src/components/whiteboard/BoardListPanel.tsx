@@ -51,8 +51,8 @@ export function BoardListPanel({
   }
 
   return (
-    <div className="flex h-full w-56 shrink-0 flex-col border-r bg-card">
-      <div className="flex h-9 shrink-0 items-center justify-between px-3">
+    <div className="relative z-10 flex h-full w-56 shrink-0 flex-col border-r bg-card">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b px-3">
         <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">
           白板
         </span>

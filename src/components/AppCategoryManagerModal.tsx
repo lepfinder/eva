@@ -170,7 +170,7 @@ ${lines}
                 apiKey: aiCfg.config.apiKey,
                 model: aiCfg.config.model,
                 messages: [{ role: 'user', content: prompt }],
-                maxTokens: 1500,
+                maxTokens: 4096,
                 temperature: 0.1,
                 source: 'app-category',
             })

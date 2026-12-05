@@ -26,8 +26,8 @@ export function QuickSyncCard(): React.ReactElement {
 
   const handleCardClick = () => {
     window.dispatchEvent(
-      new CustomEvent('navigate-to-page', {
-        detail: { page: 'filesync' },
+      new CustomEvent('navigate-to-tool', {
+        detail: { toolId: 'file-sync' },
       })
     )
   }

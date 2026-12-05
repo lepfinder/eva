@@ -469,15 +469,9 @@ fn start_server_thread(
                 // 12. Memory: List
                 (Method::Get, "/api/memory") => {
                     let top: usize = query_map.get("top").and_then(|t| t.parse().ok()).unwrap_or(10);
-                    match memory_analyzer::get_memory_analysis() {
-                        Ok(mut res) => {
-                            res.apps.truncate(top);
-                            let _ = request.respond(json_response(&res, 200));
-                        }
-                        Err(e) => {
-                            let _ = request.respond(error_response(&e, 500));
-                        }
-                    }
+                    let mut res = memory_analyzer::analyze_memory_blocking();
+                    res.apps.truncate(top);
+                    let _ = request.respond(json_response(&res, 200));
                 }
 
                 // 13. Recall: Query

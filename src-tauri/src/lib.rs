@@ -341,6 +341,9 @@ pub fn run() {
             env_detector::env_save_description,
             // MemoryAnalyzer
             memory_analyzer::get_memory_analysis,
+            memory_analyzer::inspect_memory_processes,
+            memory_analyzer::get_process_lineage,
+            memory_analyzer::kill_memory_process,
             // Clipboard
             clipboard::clipboard_get_items,
             clipboard::clipboard_search_items,
@@ -484,11 +487,19 @@ pub fn run() {
             power::power_top_processes,
             power::power_get_guard_config,
             power::power_set_guard_config,
+            power::power_batt_status,
+            power::power_batt_set_limit,
+            power::power_batt_disable,
+            power::power_batt_charge_once,
+            power::power_batt_discharge,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
     app.run(|app, event| {
+            if let RunEvent::Exit = event {
+                power::cleanup_on_exit();
+            }
             #[cfg(target_os = "macos")]
             if let RunEvent::Reopen { .. } = event {
                 // 如果最近 800ms 内点击过托盘图标，说明是托盘激活而非点击 Dock 栏，不自动打开主界面

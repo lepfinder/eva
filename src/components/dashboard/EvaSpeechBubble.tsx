@@ -157,7 +157,7 @@ export function EvaSpeechBubble(): React.ReactElement {
                 apiKey: aiCfg.config.apiKey,
                 model: aiCfg.config.model,
                 messages: [{ role: 'user', content: prompt }],
-                maxTokens: 100,
+                maxTokens: 2048,
                 temperature: 0.6,
                 source: 'speech-bubble',
             })

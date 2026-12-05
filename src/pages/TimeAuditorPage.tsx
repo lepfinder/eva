@@ -654,7 +654,7 @@ ${lines}`
                                 apiKey: aiCfg.config.apiKey,
                                 model: aiCfg.config.model,
                                 messages: [{ role: 'user', content: prompt }],
-                                maxTokens: 1200,
+                                maxTokens: 4096,
                                 temperature: 0,
                                 source: 'time-auditor',
                             })
@@ -907,7 +907,7 @@ ${lines}`
                 apiKey: aiCfg.config.apiKey,
                 model: aiCfg.config.model,
                 messages: [{ role: 'user', content: prompt }],
-                maxTokens: 300,
+                maxTokens: 2048,
                 source: 'time-auditor',
             })
 

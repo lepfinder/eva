@@ -16,7 +16,6 @@ import {
   SearchCode,
   Images,
   Frame,
-  FolderSync,
   BatteryCharging,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -30,7 +29,6 @@ export type NavItem =
   | 'dashboard'
   | 'navigation'
   | 'localports'
-  | 'filesync'
   | 'power'
   | 'memory'
   | 'envdetector'
@@ -76,7 +74,6 @@ const navGroups = [
     items: [
       { id: 'navigation', labelKey: 'nav.navigation', icon: <Compass className="h-5 w-5" /> },
       { id: 'localports', labelKey: 'nav.localports', icon: <Radio className="h-5 w-5" /> },
-      { id: 'filesync', labelKey: 'nav.filesync', icon: <FolderSync className="h-5 w-5" /> },
       { id: 'power', labelKey: 'nav.power', icon: <BatteryCharging className="h-5 w-5" /> },
       { id: 'memory', labelKey: 'nav.memory', icon: <Activity className="h-5 w-5" /> },
       { id: 'envdetector', labelKey: 'nav.envdetector', icon: <SearchCode className="h-5 w-5" /> },
@@ -152,26 +149,25 @@ export function Sidebar({ activeNav, onNavChange }: SidebarProps): React.ReactEl
 
         <Separator />
 
-        {/* Navigation */}
-        {/* Navigation */}
-        <nav className="flex-1 space-y-4 px-2 py-2 overflow-y-auto scrollbar-none">
+        {/* Navigation：比最初略紧，但保留一点分组呼吸感 */}
+        <nav className="flex-1 space-y-3 overflow-y-auto px-2 py-2 scrollbar-none">
           {navGroups.map((group, groupIndex) => (
-            <div key={group.title} className={cn(!collapsed && "space-y-1")}>
+            <div key={group.title} className={cn(!collapsed && 'space-y-1')}>
               {!collapsed && (
-                <h4 className="px-2 text-[10px] font-bold text-muted-foreground/50 tracking-wider mb-1 uppercase font-mono">
+                <h4 className="mb-1 px-2 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground/50">
                   {group.title}
                 </h4>
               )}
               {collapsed && groupIndex > 0 && <Separator className="my-2" />}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {group.items.map((item) => (
                   <Tooltip key={item.id}>
                     <TooltipTrigger asChild>
                       <Button
                         variant={activeNav === item.id ? 'secondary' : 'ghost'}
                         className={cn(
-                          'w-full justify-start gap-3 h-9',
-                          collapsed ? 'justify-center px-0' : 'px-3'
+                          'h-[34px] w-full justify-start gap-3',
+                          collapsed ? 'justify-center px-0' : 'px-3',
                         )}
                         onClick={() => onNavChange(item.id as NavItem)}
                       >
@@ -200,8 +196,8 @@ export function Sidebar({ activeNav, onNavChange }: SidebarProps): React.ReactEl
               <Button
                 variant={activeNav === 'settings' ? 'secondary' : 'ghost'}
                 className={cn(
-                  'w-full justify-start gap-3',
-                  collapsed && 'justify-center px-2'
+                  'h-[34px] w-full justify-start gap-3',
+                  collapsed ? 'justify-center px-2' : 'px-3',
                 )}
                 onClick={() => onNavChange('settings')}
               >

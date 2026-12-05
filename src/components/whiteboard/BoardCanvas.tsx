@@ -801,7 +801,7 @@ export function BoardCanvas({ store }: BoardCanvasProps): React.ReactElement {
   const sorted = [...elements].sort((a, b) => a.zIndex - b.zIndex)
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
+    <div className="relative isolate h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950">
       <div
         ref={containerRef}
         className="h-full w-full text-zinc-300 dark:text-zinc-700"
@@ -875,8 +875,8 @@ export function BoardCanvas({ store }: BoardCanvasProps): React.ReactElement {
         )}
       </div>
 
-      {/* 工具条 */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-3">
+      {/* 工具条：限制在画布列内，避免盖住左侧白板列表 */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between p-3">
         <div className="pointer-events-auto flex items-center gap-1 rounded-md border bg-background/95 px-1 py-0.5 shadow-sm backdrop-blur">
           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => zoomByCenter(1 / 1.2)} title="缩小">
             <Minus className="h-3.5 w-3.5" />

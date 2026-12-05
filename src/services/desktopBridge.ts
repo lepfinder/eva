@@ -126,6 +126,9 @@ const toolsApi: Record<string, AnyFn> = {
   killProcess: (pid: number) => invoke('kill_process', { pid }),
   openInBrowser: (url: string) => invoke('open_url_in_browser', { url }),
   getMemoryAnalysis: () => invoke('get_memory_analysis'),
+  inspectMemoryProcesses: (pids: number[]) => invoke('inspect_memory_processes', { pids }),
+  getProcessLineage: (pid: number) => invoke('get_process_lineage', { pid }),
+  killMemoryProcess: (pid: number, force = false) => invoke('kill_memory_process', { pid, force }),
 }
 
 // Toolbox: EnvDetector nested APIs
@@ -263,6 +266,8 @@ const aiApi: Record<string, AnyFn> = {
     source?: string
     imageHash?: string
     enableThinking?: boolean
+    tools?: any[]
+    toolChoice?: any
   }) => invoke('ai_chat_completion', { request }),
   listModels: (baseUrl: string, apiKey: string) =>
     invoke<string[]>('ai_list_models', { request: { baseUrl, apiKey } }),

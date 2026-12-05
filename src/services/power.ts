@@ -26,9 +26,25 @@ export interface BatteryInfo {
   maxMah: number
   designMah: number
   healthPercent: number
+  rawHealthPercent: number
   adapterWatts: number
   timeRemainingMin: number | null
   lowPowerMode: boolean
+}
+
+export interface BattStatus {
+  installed: boolean
+  daemonRunning: boolean
+  enabled: boolean
+  upperLimit: number | null
+  lowerLimit: number | null
+  charging: boolean | null
+  pluggedIn: boolean | null
+  adapterEnabled: boolean | null
+  oneTimeCharge: string | null
+  dischargeTarget: number | null
+  allowedLimits: number[]
+  error: string | null
 }
 
 export interface TopProcess {
@@ -54,6 +70,13 @@ export const powerService = {
   getGuardConfig: () => invoke<PowerGuardConfig>('power_get_guard_config'),
   setGuardConfig: (config: PowerGuardConfig) =>
     invoke<void>('power_set_guard_config', { config }),
+  battStatus: () => invoke<BattStatus>('power_batt_status'),
+  battSetLimit: (limit: number) => invoke<BattStatus>('power_batt_set_limit', { limit }),
+  battDisable: () => invoke<BattStatus>('power_batt_disable'),
+  battChargeOnce: (action: 'full' | 'cancel') =>
+    invoke<BattStatus>('power_batt_charge_once', { action }),
+  battDischarge: (action: 'start' | 'stop', target?: number) =>
+    invoke<BattStatus>('power_batt_discharge', { action, target: target ?? null }),
 }
 
 export function formatRemaining(secs: number | null): string {
