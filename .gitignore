@@ -28,3 +28,6 @@ scripts/.env.*
 .cdn_aliyun_secret
 **/.cdn_aliyun_secret
 userData/.cdn_aliyun_secret
+
+# Local promo / film project (large binaries)
+video/
